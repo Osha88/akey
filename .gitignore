@@ -1,0 +1,38 @@
+# Секреты
+.env
+.env.*
+!.env.example
+
+# Виртуальное окружение
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Данные (история, кеш)
+data/history/
+data/cache/
+data/batch_result.csv
+
+# Паттерны — оставляем (они нужны в репо)
+# data/patterns/ — НЕ игнорируем
+
+# Streamlit
+.streamlit/secrets.toml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Логи
+*.log
+
+.agents/
+.claude/
+.streamlit/

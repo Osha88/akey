@@ -1,0 +1,17 @@
+{
+  "url": "pattern://kommersant",
+  "h1": "",
+  "h2_count": 5,
+  "h3_count": 17,
+  "question_headings": 2,
+  "direct_answer_present": true,
+  "direct_answer_length": 74,
+  "faq_present": false,
+  "faq_count": 0,
+  "tables_count": 1,
+  "tables_with_numbers": true,
+  "schema_types": ["NewsArticle", "WebPage", "BreadcrumbList"],
+  "has_faq_schema": false,
+  "has_howto_schema": false,
+  "facts_density": 0.55
+}
