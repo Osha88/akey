@@ -1,6 +1,6 @@
 # core/batch.py
 # ============================================================
-# AKey — пакетная обработка списка URL
+# AKey — пакетная обработка списка URL (article | landing)
 # Блоки:
 #   1. Импорты
 #   2. Модели данных
@@ -13,6 +13,7 @@
 # ------------------------------------------------------------
 # 1. ИМПОРТЫ
 # ------------------------------------------------------------
+import argparse
 import csv
 import sys
 from dataclasses import dataclass, field
@@ -32,6 +33,7 @@ class BatchItem:
     """Результат обработки одного URL."""
     url: str
     competitor_url: str
+    mode: str = "article"
     gaps_count: int = 0
     gap_factors: str = ""          # через запятую: facts_density,h2_structure
     facts_before: str = ""
@@ -46,16 +48,22 @@ class BatchResult:
     items: list[BatchItem] = field(default_factory=list)
     total: int = 0
     errors: int = 0
+    mode: str = "article"
 
 
 # ------------------------------------------------------------
 # 3. ОБРАБОТКА ОДНОГО URL
 # ------------------------------------------------------------
-def process_one(url: str, competitor_url: str, qwen: QwenClient) -> BatchItem:
+def process_one(
+    url: str,
+    competitor_url: str,
+    qwen: QwenClient,
+    mode: str = "article",
+) -> BatchItem:
     """Прогоняет один URL: деконструктор → генератор. Возвращает BatchItem."""
-    item = BatchItem(url=url, competitor_url=competitor_url)
+    item = BatchItem(url=url, competitor_url=competitor_url, mode=mode)
 
-    dec = deconstruct(url, competitor_url)
+    dec = deconstruct(url, competitor_url, mode=mode)
     if dec.error:
         item.error = dec.error
         return item
@@ -63,18 +71,19 @@ def process_one(url: str, competitor_url: str, qwen: QwenClient) -> BatchItem:
     item.gaps_count = len(dec.gaps)
     item.gap_factors = ",".join(g.factor for g in dec.gaps)
 
-    # Факты «до» — из профиля
+    # Факты «до» — из профиля (для лендинга тоже полезно)
     if dec.your_profile:
         item.facts_before = f"{dec.your_profile.facts_density:.3f}"
 
     if not dec.gaps:
         return item
 
-    gen = generate(dec, qwen=qwen)
+    gen = generate(dec, mode=mode, qwen=qwen)
     if gen.error:
         item.error = gen.error
         return item
 
+    # Раскладываем фрагменты по полям (для статьи и лендинга — разные факторы)
     for frag in gen.fragments:
         if frag.factor == "facts_density":
             item.facts_after_hint = frag.content[:500]
@@ -82,6 +91,12 @@ def process_one(url: str, competitor_url: str, qwen: QwenClient) -> BatchItem:
             item.h2_suggestions = frag.content[:500]
         elif frag.factor == "question_headings":
             item.questions = frag.content[:500]
+        elif mode == "landing":
+            # Для лендинга складываем всё в facts_after_hint (одно поле для Qwen-вывода)
+            if not item.facts_after_hint:
+                item.facts_after_hint = f"[{frag.factor}] {frag.content[:500]}"
+            else:
+                item.facts_after_hint += f"\n\n[{frag.factor}] {frag.content[:500]}"
 
     return item
 
@@ -91,18 +106,20 @@ def process_one(url: str, competitor_url: str, qwen: QwenClient) -> BatchItem:
 # ------------------------------------------------------------
 def batch_process(
     pairs: list[tuple[str, str]],
+    mode: str = "article",
     qwen: Optional[QwenClient] = None,
 ) -> BatchResult:
     """
     pairs — список (твой_URL, URL_конкурента).
+    mode — "article" | "landing".
     Для каждого — деконструктор + генератор.
     """
     qwen = qwen or QwenClient()
-    result = BatchResult(total=len(pairs))
+    result = BatchResult(total=len(pairs), mode=mode)
 
     for i, (url, comp_url) in enumerate(pairs, 1):
-        print(f"[{i}/{len(pairs)}] {url} vs {comp_url}")
-        item = process_one(url, comp_url, qwen)
+        print(f"[{i}/{len(pairs)}] ({mode}) {url} vs {comp_url}")
+        item = process_one(url, comp_url, qwen, mode=mode)
         if item.error:
             result.errors += 1
             print(f"  ОШИБКА: {item.error}")
@@ -124,11 +141,12 @@ def save_csv(result: BatchResult, path: str = "data/batch_result.csv") -> Path:
     with out.open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter=";")
         writer.writerow([
-            "URL", "Конкурент", "Разрывов", "Факторы",
+            "Режим", "URL", "Конкурент", "Разрывов", "Факторы",
             "facts_before", "Факты (Qwen)", "H2 (Qwen)", "Вопросы (Qwen)", "Ошибка",
         ])
         for item in result.items:
             writer.writerow([
+                item.mode,
                 item.url,
                 item.competitor_url,
                 item.gaps_count,
@@ -146,6 +164,17 @@ def save_csv(result: BatchResult, path: str = "data/batch_result.csv") -> Path:
 # 6. CLI-ЗАПУСК
 # ------------------------------------------------------------
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="AKey batch: article | landing")
+    parser.add_argument(
+        "--mode", choices=["article", "landing"], default="article",
+        help="Тип обрабатываемых страниц (по умолчанию article)",
+    )
+    parser.add_argument(
+        "--out", default="data/batch_result.csv",
+        help="Путь к CSV-результату",
+    )
+    args = parser.parse_args()
+
     # Список пар: (твой_URL, URL_конкурента). Пока 5 — для теста.
     PAIRS = [
         ("http://localhost/news/single.php?id=30&lang=ru", "https://www.cnews.ru/news/top/2026-09-01_vlasti_hoteli_oshtrafovat"),
@@ -156,9 +185,9 @@ if __name__ == "__main__":
         # ("http://localhost/news/single.php?id=33&lang=ru", "https://..."),
     ]
 
-    print(f"Пакетная обработка: {len(PAIRS)} пар\n")
-    res = batch_process(PAIRS)
-    csv_path = save_csv(res, "data/batch_result.csv")
+    print(f"Пакетная обработка: {len(PAIRS)} пар, режим = {args.mode}\n")
+    res = batch_process(PAIRS, mode=args.mode)
+    csv_path = save_csv(res, args.out)
 
     print(f"\nГотово. Ошибок: {res.errors} из {res.total}")
     print(f"Результат: {csv_path}")

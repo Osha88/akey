@@ -66,3 +66,22 @@
 - AKey: `http://localhost/news/single.php?id=30&lang=ru` (тест).
 - Паттерн: `pattern_kommersant.json`.
 - Генератор: `core/generator.py` → `generate_for_pattern()`.
+
+## Лендинг-модуль (готов, 05.12.2026)
+
+### Что работает
+- `core/models.py` — поля лендинга (`landing_cta_count`, `landing_hero_has_benefit`, `landing_social_proof_count`, `landing_video_present`, `landing_images_with_alt`, `landing_meta_desc_length`, `landing_blocks_count`) + `mode`.
+- `parsers/html_parser.py` — `extract_landing_profile()`, `build_profile(url, mode="landing")`, `BENEFIT_RE` (изданий/книг/автор), `_find_social_proof` (приоритет: blockquote > класс > слова).
+- `core/deconstructor.py` — `LANDING_FACTORS`, `_compare_landing_profiles()`, `mode` в `deconstruct`, `compare_with_pattern`, `_load_pattern`.
+- `core/generator.py` — `LANDING_PROMPTS` (8 промптов), `generate(..., mode)`, `generate_for_pattern(..., mode)`.
+- `ui/dashboard.py` — «Лендинг» в списке типов, `mode` прокинут везде.
+
+### Проверено на реальных данных
+- `gabr_osha` (локально): `hero: True`, `social: 4`, `meta: 154`, `alt: 6`.
+- Деконструктор с Лабиринтом: **2 разрыва** (meta 154 vs 306, alt 6 vs 178) — **ложные** (автор vs магазин), игнорируем.
+
+### Что осталось
+- `core/batch.py` — `--mode landing` (не применён).
+- `parsers/pattern_tilda_landing.json` — эталон (не создан).
+- `tests/test_landing.py` — smoke-тесты (не созданы).
+- `ui/dashboard.py` — проверить в UI (не запускался после правок).

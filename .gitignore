@@ -36,3 +36,9 @@ Thumbs.db
 .agents/
 .claude/
 .streamlit/
+# артефакты структуры
+structure*.txt
+tree.txt
+project-structure.txt
+
+check.html

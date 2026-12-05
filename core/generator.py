@@ -4,11 +4,11 @@
 # Блоки:
 #   1. Импорты
 #   2. Модели данных
-#   3. Промпты для Qwen
+#   3. Промпты для Qwen (статья + лендинг)
 #   4. Извлечение текста
 #   5. Генерация под разрыв
-#   6. Главная точка входа: generate() (под конкурента)
-#   7. Генерация под паттерн: generate_for_pattern()
+#   6. generate() — под конкурента
+#   7. generate_for_pattern() — под паттерн (article | landing)
 #   8. CLI-запуск
 # ============================================================
 
@@ -84,6 +84,57 @@ PROMPTS = {
 """,
 }
 
+LANDING_PROMPTS = {
+    "landing_cta_count": """Ты — маркетолог. Дан текст лендинга (ниже). Предложи 3 варианта CTA-кнопки: короткие (2–4 слова), с глаголом действия.
+Правила: без вступлений и пояснений, каждый вариант с новой строки.
+
+Текст:
+{text}
+""",
+    "landing_hero_has_benefit": """Ты — маркетолог. Дан текст лендинга (ниже). Перепиши первый экран так, чтобы в нём была конкретная выгода: цифра, срок, скидка или гарантия.
+Верни один вариант H1 + подзаголовок. Без вступлений и пояснений.
+
+Текст:
+{text}
+""",
+    "landing_hero_has_subheadline": """Ты — маркетолог. Дан текст лендинга (ниже). Напиши 3 варианта подзаголовка под H1: одно предложение, раскрывающее оффер.
+Правила: без вступлений, каждый вариант с новой строки.
+
+Текст:
+{text}
+""",
+    "landing_social_proof_count": """Ты — маркетолог. Дан текст лендинга (ниже). Предложи 3 варианта блока соцдоказательств: какие отзывы, кейсы или цифры добавить.
+Правила: без вступлений, каждый вариант с новой строки.
+
+Текст:
+{text}
+""",
+    "landing_meta_desc_length": """Ты — SEO-специалист. Дан текст лендинга (ниже). Напиши meta description длиной 140–160 символов: выгода + призыв к действию.
+Верни только текст description, без кавычек и пояснений.
+
+Текст:
+{text}
+""",
+    "landing_video_present": """Ты — маркетолог. Дан текст лендинга (ниже). Предложи 2–3 идеи для короткого видео (30–60 секунд), которое повысит доверие: что показать, какой сценарий.
+Правила: без вступлений, каждый вариант с новой строки.
+
+Текст:
+{text}
+""",
+    "landing_blocks_count": """Ты — маркетолог. Дан текст лендинга (ниже). Предложи 2–3 новых смысловых блока, которые стоит добавить на страницу (например: «Как это работает», «Сравнение с конкурентами», «Гарантии»).
+Правила: без вступлений, каждый блок с новой строки.
+
+Текст:
+{text}
+""",
+    "landing_images_with_alt": """Ты — SEO-специалист. Дан текст лендинга (ниже). Предложи 3–5 alt-текстов для картинок: короткие, описательные, с ключевым словом.
+Правила: без вступлений, каждый alt с новой строки.
+
+Текст:
+{text}
+""",
+}
+
 
 # ------------------------------------------------------------
 # 4. ИЗВЛЕЧЕНИЕ ТЕКСТА
@@ -92,6 +143,10 @@ SELECTORS = [
     "article", "main article", "[itemprop='articleBody']",
     ".article-body", ".post-content", ".entry-content",
     ".news-text", ".news-detail__text", "main",
+]
+
+LANDING_SELECTORS = [
+    "main", "section", "header", "body",
 ]
 
 
@@ -113,7 +168,7 @@ def _densest_block(soup: BeautifulSoup) -> Optional[str]:
     return best_text if best_len > 200 else None
 
 
-def _get_news_text(url: str) -> str:
+def _get_page_text(url: str, mode: str = "article") -> str:
     html = fetch_html(url)
     if not html:
         return ""
@@ -127,7 +182,8 @@ def _get_news_text(url: str) -> str:
             if len(text) > 200:
                 return text[:4000]
 
-    for sel in SELECTORS:
+    selectors = LANDING_SELECTORS if mode == "landing" else SELECTORS
+    for sel in selectors:
         node = soup.select_one(sel)
         if not node:
             continue
@@ -145,11 +201,25 @@ def _get_news_text(url: str) -> str:
     return "\n".join(paragraphs)[:4000]
 
 
+# обратная совместимость со старым именем
+def _get_news_text(url: str) -> str:
+    return _get_page_text(url, mode="article")
+
+
 # ------------------------------------------------------------
 # 5. ГЕНЕРАЦИЯ ПОД РАЗРЫВ
 # ------------------------------------------------------------
-def _generate_for_gap(gap: Gap, text: str, qwen: QwenClient) -> Optional[GeneratedFragment]:
-    prompt_template = PROMPTS.get(gap.factor)
+ARTICLE_GEN_FACTORS = ("facts_density", "h2_structure", "h3_structure")
+
+
+def _generate_for_gap(
+    gap: Gap,
+    text: str,
+    qwen: QwenClient,
+    mode: str = "article",
+) -> Optional[GeneratedFragment]:
+    prompt_map = LANDING_PROMPTS if mode == "landing" else PROMPTS
+    prompt_template = prompt_map.get(gap.factor)
     if not prompt_template:
         return None
 
@@ -159,9 +229,19 @@ def _generate_for_gap(gap: Gap, text: str, qwen: QwenClient) -> Optional[Generat
         return None
 
     titles = {
+        # статья
         "facts_density": "Факты для добавления в текст",
         "h2_structure": "H2-подзаголовки для структуры",
         "h3_structure": "H3-подзаголовки для структуры",
+        # лендинг
+        "landing_cta_count": "Варианты CTA-кнопки",
+        "landing_hero_has_benefit": "Переписанный первый экран (H1 + подзаголовок)",
+        "landing_hero_has_subheadline": "Варианты подзаголовка под H1",
+        "landing_social_proof_count": "Идеи для блока соцдоказательств",
+        "landing_meta_desc_length": "Meta description 140–160 символов",
+        "landing_video_present": "Идеи для видео",
+        "landing_blocks_count": "Идеи для новых блоков",
+        "landing_images_with_alt": "Alt-тексты для картинок",
     }
     return GeneratedFragment(
         factor=gap.factor,
@@ -172,9 +252,13 @@ def _generate_for_gap(gap: Gap, text: str, qwen: QwenClient) -> Optional[Generat
 
 
 # ------------------------------------------------------------
-# 6. ГЕНЕРАЦИЯ ПОД КОНКУРЕНТА (старая)
+# 6. ГЕНЕРАЦИЯ ПОД КОНКУРЕНТА
 # ------------------------------------------------------------
-def generate(result: DeconstructionResult, qwen: Optional[QwenClient] = None) -> GenerationResult:
+def generate(
+    result: DeconstructionResult,
+    mode: str = "article",
+    qwen: Optional[QwenClient] = None,
+) -> GenerationResult:
     out = GenerationResult(url=result.your_url)
     if result.error:
         out.error = result.error
@@ -184,13 +268,13 @@ def generate(result: DeconstructionResult, qwen: Optional[QwenClient] = None) ->
         return out
 
     qwen = qwen or QwenClient()
-    text = _get_news_text(result.your_url)
+    text = _get_page_text(result.your_url, mode=mode)
     if not text:
         out.error = "Не удалось извлечь текст"
         return out
 
     for gap in result.gaps:
-        frag = _generate_for_gap(gap, text, qwen)
+        frag = _generate_for_gap(gap, text, qwen, mode=mode)
         if frag:
             out.fragments.append(frag)
 
@@ -198,24 +282,25 @@ def generate(result: DeconstructionResult, qwen: Optional[QwenClient] = None) ->
 
 
 # ------------------------------------------------------------
-# 7. ГЕНЕРАЦИЯ ПОД ПАТТЕРН (новая)
+# 7. ГЕНЕРАЦИЯ ПОД ПАТТЕРН
 # ------------------------------------------------------------
 def generate_for_pattern(
     your_profile: CitationProfile,
     pattern_name: str,
     your_text: str,
+    mode: str = "article",
     qwen: Optional[QwenClient] = None,
 ) -> GenerationResult:
-    """Генерирует фрагменты под паттерн (H2, H3, факты)."""
+    """Генерирует фрагменты под паттерн (article | landing)."""
     out = GenerationResult(url=your_profile.url)
 
     try:
-        pattern_profile = _load_pattern(pattern_name)
+        pattern_profile = _load_pattern(pattern_name, mode=mode)
     except FileNotFoundError as e:
         out.error = str(e)
         return out
 
-    gaps = _compare_profiles(your_profile, pattern_profile)
+    gaps = _compare_profiles(your_profile, pattern_profile, mode=mode)
     if not gaps:
         out.error = "Разрывов с паттерном нет — генерировать нечего"
         return out
@@ -227,14 +312,45 @@ def generate_for_pattern(
 
     text = your_text[:4000]
 
+    allowed = tuple(LANDING_PROMPTS.keys()) if mode == "landing" else ARTICLE_GEN_FACTORS
+
     for gap in gaps:
-        # Генерируем только H2, H3, факты
-        if gap.factor not in ("facts_density", "h2_structure", "h3_structure"):
+        if gap.factor not in allowed:
             continue
-        frag = _generate_for_gap(gap, text, qwen)
+        frag = _generate_for_gap(gap, text, qwen, mode=mode)
         if frag:
-            # Меняем заголовок для паттерна
             frag.gap_before = f"у тебя = {gap.yours}, в паттерне = {gap.theirs}"
             out.fragments.append(frag)
 
     return out
+
+
+# ------------------------------------------------------------
+# 8. CLI-ЗАПУСК
+# ------------------------------------------------------------
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) < 3:
+        print("Использование: python -m core.generator <твой_URL> <URL_конкурента> [article|landing]")
+        sys.exit(1)
+
+    mode = sys.argv[3] if len(sys.argv) > 3 else "article"
+    res = DeconstructionResult(your_url=sys.argv[1], competitor_url=sys.argv[2])
+    from core.deconstructor import deconstruct
+
+    res = deconstruct(sys.argv[1], sys.argv[2], mode=mode)
+    if res.error:
+        print("ОШИБКА:", res.error)
+        sys.exit(1)
+
+    gen = generate(res, mode=mode)
+    if gen.error:
+        print("ОШИБКА ГЕНЕРАЦИИ:", gen.error)
+        sys.exit(1)
+
+    for frag in gen.fragments:
+        print(f"=== {frag.title} ===")
+        print(f"[{frag.gap_before}]")
+        print(frag.content)
+        print()

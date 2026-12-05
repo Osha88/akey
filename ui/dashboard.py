@@ -101,7 +101,7 @@ col_type, col_pattern = st.columns(2)
 with col_type:
     material_type = st.selectbox(
         "Тип материала",
-        ["Новость", "Статья", "Обзор", "Инструкция", "Аналитика"],
+        ["Новость", "Статья", "Обзор", "Инструкция", "Аналитика", "Лендинг"],
         key="material_type",
     )
 
@@ -111,6 +111,7 @@ PATTERNS_BY_TYPE = {
     "Обзор": ["sdelano.media", "antiplagiat.ru"],
     "Инструкция": ["Habr", "Stack Overflow"],
     "Аналитика": ["РБК", "Ведомости"],
+    "Лендинг": ["Tilda", "Webflow", "Custom"],
 }
 
 with col_pattern:
@@ -131,9 +132,15 @@ PATTERN_KEYS = {
     "Stack Overflow": "stackoverflow",
     "РБК": "rbc",
     "Ведомости": "vedomosti",
+    # лендинги
+    "Tilda": "tilda_landing",
+    "Webflow": "webflow_landing",
+    "Custom": "custom_landing",
 }
 
-# Кнопка «Проверить соответствие паттерну»
+# Режим: один раз вычисляем из типа материала
+mode = "landing" if material_type == "Лендинг" else "article"
+
 # Кнопка «Проверить соответствие паттерну»
 if st.button("Проверить соответствие паттерну", key="check_pattern"):
     from core.deconstructor import _load_pattern, _compare_profiles, DeconstructionResult
@@ -149,7 +156,7 @@ if st.button("Проверить соответствие паттерну", key
     elif your_text.strip():
         your_profile = build_profile_from_text(your_text)
     elif your_url.strip():
-        your_profile = build_profile(your_url)
+        your_profile = build_profile(your_url, mode=mode)
     else:
         st.warning("Вставь URL, текст или загрузи файл.")
         st.stop()
@@ -159,7 +166,7 @@ if st.button("Проверить соответствие паттерну", key
         st.stop()
 
     try:
-        pattern_profile = _load_pattern(pattern_key)
+        pattern_profile = _load_pattern(pattern_key, mode=mode)
     except FileNotFoundError as e:
         st.error(str(e))
         st.stop()
@@ -170,7 +177,7 @@ if st.button("Проверить соответствие паттерну", key
         your_profile=your_profile,
         competitor_profile=pattern_profile,
     )
-    res.gaps = _compare_profiles(your_profile, pattern_profile)
+    res.gaps = _compare_profiles(your_profile, pattern_profile, mode=mode)
 
     st.session_state["pattern_res"] = {
         "gaps": [
@@ -179,6 +186,7 @@ if st.button("Проверить соответствие паттерну", key
         ],
         "pattern_key": pattern_key,
         "pattern_name": pattern_name,
+        "mode": mode,
         "your_profile": your_profile.to_dict(),
     }
 
@@ -208,6 +216,7 @@ if st.session_state.get("pattern_res"):
 
         res_data = st.session_state["pattern_res"]
         pattern_key = res_data["pattern_key"]
+        res_mode = res_data.get("mode", "article")
 
         your_profile = CitationProfile(**res_data["your_profile"])
 
@@ -220,7 +229,7 @@ if st.session_state.get("pattern_res"):
             st.stop()
 
         with st.spinner("Генерируем правки через Qwen..."):
-            gen = generate_for_pattern(your_profile, pattern_key, your_text_for_gen)
+            gen = generate_for_pattern(your_profile, pattern_key, your_text_for_gen, mode=res_mode)
 
         if gen.error:
             st.session_state["pattern_gen_error"] = gen.error
@@ -295,7 +304,7 @@ if st.button("Проверить разрывы", type="primary"):
                 from core.deconstructor import DeconstructionResult, _compare_profiles
 
                 your_profile = build_profile_from_text(your_text)
-                comp_profile = build_profile(comp_url)
+                comp_profile = build_profile(comp_url, mode=mode)
 
                 if your_profile.error:
                     st.error(f"Твой текст: {your_profile.error}")
@@ -310,9 +319,9 @@ if st.button("Проверить разрывы", type="primary"):
                     your_profile=your_profile,
                     competitor_profile=comp_profile,
                 )
-                res.gaps = _compare_profiles(your_profile, comp_profile)
+                res.gaps = _compare_profiles(your_profile, comp_profile, mode=mode)
             else:
-                res = deconstruct(your_url, comp_url)
+                res = deconstruct(your_url, comp_url, mode=mode)
 
         if res.error:
             st.error(res.error)
@@ -355,7 +364,7 @@ if st.button("Сравнить со всеми", key="compare_all"):
         rows = []
         for comp in competitors:
             with st.spinner(f"Сравниваем с {comp[:60]}..."):
-                res = deconstruct(your_url, comp)
+                res = deconstruct(your_url, comp, mode=mode)
             if res.error:
                 rows.append({
                     "Конкурент": comp,
@@ -384,12 +393,12 @@ if st.button("Сгенерировать фрагменты", key="gen_fragments
         st.warning("Нет URL конкурента (добавь хотя бы одного).")
     else:
         with st.spinner("Генерируем через Qwen..."):
-            dec = deconstruct(your_url, comp_url)
+            dec = deconstruct(your_url, comp_url, mode=mode)
 
             if dec.error:
                 st.error(dec.error)
             else:
-                gen = generate(dec)
+                gen = generate(dec, mode=mode)
                 if gen.error:
                     st.error(gen.error)
                 else:
@@ -417,7 +426,7 @@ if st.button("Перепроверить и сравнить", key="recheck"):
         st.warning("Нет URL конкурента (добавь хотя бы одного).")
     else:
         with st.spinner("Строим новый профиль..."):
-            res = deconstruct(your_url, comp_url)
+            res = deconstruct(your_url, comp_url, mode=mode)
 
         if res.error:
             st.error(res.error)
@@ -426,9 +435,19 @@ if st.button("Перепроверить и сравнить", key="recheck"):
             after = res.your_profile.to_dict() if res.your_profile else None
 
             if before and after:
-                compare = [
-                    {"Показатель": k, "До": before.get(k), "После": after.get(k)}
-                    for k in (
+                if mode == "landing":
+                    keys = (
+                        "landing_cta_count",
+                        "landing_hero_has_benefit",
+                        "landing_hero_has_subheadline",
+                        "landing_social_proof_count",
+                        "landing_video_present",
+                        "landing_meta_desc_length",
+                        "landing_blocks_count",
+                        "landing_images_with_alt",
+                    )
+                else:
+                    keys = (
                         "h2_count",
                         "h3_count",
                         "question_headings",
@@ -436,6 +455,9 @@ if st.button("Перепроверить и сравнить", key="recheck"):
                         "faq_present",
                         "tables_count",
                     )
+                compare = [
+                    {"Показатель": k, "До": before.get(k), "После": after.get(k)}
+                    for k in keys
                 ]
                 st.dataframe(compare, use_container_width=True)
             else:

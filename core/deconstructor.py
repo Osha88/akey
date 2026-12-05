@@ -3,7 +3,7 @@
 # AKey — деконструктор: сравнение профилей двух страниц
 # Блоки:
 #   1. Модели данных (Gap, DeconstructionResult)
-#   2. Сравнение профилей
+#   2. Сравнение профилей (article | landing)
 #   3. Главная точка входа deconstruct()
 #   4. Сравнение с паттерном (JSON)
 #   5. CLI-запуск
@@ -44,7 +44,8 @@ class DeconstructionResult:
 # ------------------------------------------------------------
 # 2. СРАВНЕНИЕ ПРОФИЛЕЙ
 # ------------------------------------------------------------
-def _compare_profiles(your: CitationProfile, comp: CitationProfile) -> list[Gap]:
+def _compare_article_profiles(your: CitationProfile, comp: CitationProfile) -> list[Gap]:
+    """Сравнение профилей для статей (как было)."""
     gaps: list[Gap] = []
 
     if comp.direct_answer_present and not your.direct_answer_present:
@@ -141,14 +142,102 @@ def _compare_profiles(your: CitationProfile, comp: CitationProfile) -> list[Gap]
     return gaps
 
 
+def _compare_landing_profiles(your: CitationProfile, comp: CitationProfile) -> list[Gap]:
+    """Сравнение профилей для лендингов."""
+    gaps: list[Gap] = []
+
+    if comp.landing_cta_count > your.landing_cta_count:
+        gaps.append(Gap(
+            factor="landing_cta_count",
+            yours=str(your.landing_cta_count),
+            theirs=str(comp.landing_cta_count),
+            priority=1,
+            advice=f"Добавь CTA-кнопки (у конкурента {comp.landing_cta_count}, у тебя {your.landing_cta_count}).",
+        ))
+
+    if comp.landing_hero_has_benefit and not your.landing_hero_has_benefit:
+        gaps.append(Gap(
+            factor="landing_hero_has_benefit",
+            yours="нет", theirs="есть",
+            priority=1,
+            advice="В первый экран добавь конкретную выгоду: цифру, срок, скидку или гарантию.",
+        ))
+
+    if comp.landing_hero_has_subheadline and not your.landing_hero_has_subheadline:
+        gaps.append(Gap(
+            factor="landing_hero_has_subheadline",
+            yours="нет", theirs="есть",
+            priority=2,
+            advice="Добавь подзаголовок под H1: одно предложение, раскрывающее оффер.",
+        ))
+
+    if comp.landing_social_proof_count > your.landing_social_proof_count:
+        gaps.append(Gap(
+            factor="landing_social_proof_count",
+            yours=str(your.landing_social_proof_count),
+            theirs=str(comp.landing_social_proof_count),
+            priority=2,
+            advice="Добавь блок соцдоказательств: отзывы, кейсы, логотипы клиентов.",
+        ))
+
+    if comp.landing_video_present and not your.landing_video_present:
+        gaps.append(Gap(
+            factor="landing_video_present",
+            yours="нет", theirs="есть",
+            priority=2,
+            advice="Добавь видео (YouTube/VK/Vimeo) — оно повышает доверие и время на странице.",
+        ))
+
+    if comp.landing_meta_desc_length > your.landing_meta_desc_length + 20:
+        gaps.append(Gap(
+            factor="landing_meta_desc_length",
+            yours=str(your.landing_meta_desc_length),
+            theirs=str(comp.landing_meta_desc_length),
+            priority=2,
+            advice="Расширь meta description до 140–160 символов, добавь выгоду и призыв.",
+        ))
+
+    if comp.landing_blocks_count > your.landing_blocks_count + 1:
+        gaps.append(Gap(
+            factor="landing_blocks_count",
+            yours=str(your.landing_blocks_count),
+            theirs=str(comp.landing_blocks_count),
+            priority=3,
+            advice=f"Разбей страницу на больше смысловых блоков (у конкурента {comp.landing_blocks_count}).",
+        ))
+
+    if comp.landing_images_with_alt > your.landing_images_with_alt + 1:
+        gaps.append(Gap(
+            factor="landing_images_with_alt",
+            yours=str(your.landing_images_with_alt),
+            theirs=str(comp.landing_images_with_alt),
+            priority=3,
+            advice="Добавь alt-тексты к картинкам — это и SEO, и доступность.",
+        ))
+
+    gaps.sort(key=lambda g: g.priority)
+    return gaps
+
+
+def _compare_profiles(
+    your: CitationProfile,
+    comp: CitationProfile,
+    mode: str = "article",
+) -> list[Gap]:
+    """Сравнение профилей: article (как было) или landing."""
+    if mode == "landing":
+        return _compare_landing_profiles(your, comp)
+    return _compare_article_profiles(your, comp)
+
+
 # ------------------------------------------------------------
 # 3. ГЛАВНАЯ ТОЧКА ВХОДА
 # ------------------------------------------------------------
-def deconstruct(your_url: str, competitor_url: str) -> DeconstructionResult:
+def deconstruct(your_url: str, competitor_url: str, mode: str = "article") -> DeconstructionResult:
     result = DeconstructionResult(your_url=your_url, competitor_url=competitor_url)
 
-    your_profile = build_profile(your_url)
-    comp_profile = build_profile(competitor_url)
+    your_profile = build_profile(your_url, mode=mode)
+    comp_profile = build_profile(competitor_url, mode=mode)
 
     result.your_profile = your_profile
     result.competitor_profile = comp_profile
@@ -160,7 +249,7 @@ def deconstruct(your_url: str, competitor_url: str) -> DeconstructionResult:
         result.error = f"Конкурент: {comp_profile.error}"
         return result
 
-    result.gaps = _compare_profiles(your_profile, comp_profile)
+    result.gaps = _compare_profiles(your_profile, comp_profile, mode=mode)
     return result
 
 
@@ -170,39 +259,25 @@ def deconstruct(your_url: str, competitor_url: str) -> DeconstructionResult:
 PATTERNS_DIR = Path(__file__).resolve().parent.parent / "parsers"
 
 
-def _load_pattern(pattern_name: str) -> CitationProfile:
+def _load_pattern(pattern_name: str, mode: str = "article") -> CitationProfile:
     """Загружает паттерн из JSON и превращает в CitationProfile."""
     path = PATTERNS_DIR / f"pattern_{pattern_name}.json"
     if not path.exists():
         raise FileNotFoundError(f"Паттерн не найден: {path}")
     data = json.loads(path.read_text(encoding="utf-8"))
-    return CitationProfile(
-        url=data.get("url", f"pattern://{pattern_name}"),
-        h1=data.get("h1", ""),
-        h2_count=data.get("h2_count", 0),
-        h3_count=data.get("h3_count", 0),
-        question_headings=data.get("question_headings", 0),
-        direct_answer_present=data.get("direct_answer_present", False),
-        direct_answer_length=data.get("direct_answer_length", 0),
-        faq_present=data.get("faq_present", False),
-        faq_count=data.get("faq_count", 0),
-        tables_count=data.get("tables_count", 0),
-        tables_with_numbers=data.get("tables_with_numbers", False),
-        schema_types=data.get("schema_types", []),
-        has_faq_schema=data.get("has_faq_schema", False),
-        has_howto_schema=data.get("has_howto_schema", False),
-        facts_density=data.get("facts_density", 0.0),
-    )
+    # убираем mode из JSON, если он там есть, чтобы не конфликтовал
+    payload = {k: v for k, v in data.items() if k != "mode"}
+    return CitationProfile(mode=mode, **payload)
 
 
-def compare_with_pattern(your_url: str, pattern_name: str) -> DeconstructionResult:
+def compare_with_pattern(your_url: str, pattern_name: str, mode: str = "article") -> DeconstructionResult:
     """Сравнивает твой профиль с паттерном (JSON)."""
     result = DeconstructionResult(
         your_url=your_url,
         competitor_url=f"pattern://{pattern_name}",
     )
 
-    your_profile = build_profile(your_url)
+    your_profile = build_profile(your_url, mode=mode)
     result.your_profile = your_profile
 
     if your_profile.error:
@@ -210,13 +285,13 @@ def compare_with_pattern(your_url: str, pattern_name: str) -> DeconstructionResu
         return result
 
     try:
-        pattern_profile = _load_pattern(pattern_name)
+        pattern_profile = _load_pattern(pattern_name, mode=mode)
     except FileNotFoundError as e:
         result.error = str(e)
         return result
 
     result.competitor_profile = pattern_profile
-    result.gaps = _compare_profiles(your_profile, pattern_profile)
+    result.gaps = _compare_profiles(your_profile, pattern_profile, mode=mode)
     return result
 
 
@@ -227,16 +302,18 @@ if __name__ == "__main__":
     import sys
 
     if len(sys.argv) < 3:
-        print("Использование: python -m core.deconstructor <твой_URL> <URL_конкурента>")
+        print("Использование: python -m core.deconstructor <твой_URL> <URL_конкурента> [article|landing]")
         sys.exit(1)
 
-    res = deconstruct(sys.argv[1], sys.argv[2])
+    mode = sys.argv[3] if len(sys.argv) > 3 else "article"
+    res = deconstruct(sys.argv[1], sys.argv[2], mode=mode)
     if res.error:
         print("ОШИБКА:", res.error)
         sys.exit(1)
 
     print(f"Твой сайт: {res.your_url}")
     print(f"Конкурент: {res.competitor_url}")
+    print(f"Режим: {mode}")
     print(f"Разрывов найдено: {len(res.gaps)}\n")
     for g in res.gaps:
         print(f"[{g.priority}] {g.factor}: у тебя = {g.yours}, у конкурента = {g.theirs}")

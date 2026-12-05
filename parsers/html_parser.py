@@ -37,7 +37,6 @@ def _text(el) -> str:
 
 
 def _is_question(text: str) -> bool:
-    """Заголовок в форме вопроса: начинается с вопросительного слова или кончается на '?'."""
     t = text.strip().lower()
     if not t:
         return False
@@ -51,7 +50,6 @@ def _is_question(text: str) -> bool:
 
 
 def _extract_schema(soup: BeautifulSoup) -> list[str]:
-    """Собирает типы из JSON-LD."""
     types = []
     for script in soup.find_all("script", type="application/ld+json"):
         raw = script.string or script.get_text()
@@ -86,7 +84,6 @@ def _extract_schema(soup: BeautifulSoup) -> list[str]:
 
 
 def _find_faq(soup: BeautifulSoup) -> tuple[bool, int]:
-    """Ищет FAQ-блок. Возвращает (present, count)."""
     details = soup.find_all("details")
     if details:
         return True, len(details)
@@ -105,12 +102,6 @@ def _find_faq(soup: BeautifulSoup) -> tuple[bool, int]:
 
 
 def _facts_density(soup: BeautifulSoup) -> float:
-    """
-    Доля предложений с цифрами от общего числа предложений.
-    Считает ВЕСЬ видимый текст (не только <p>), чтобы ловить цифры
-    в <strong>, <li>, <td> и т.д.
-    """
-    # Убираем script/style, чтобы не считать код
     for tag in soup(["script", "style", "noscript"]):
         tag.decompose()
 
@@ -118,9 +109,7 @@ def _facts_density(soup: BeautifulSoup) -> float:
     if not text:
         return 0.0
 
-    # Режем на предложения по . ! ?
     sentences = re.split(r"[.!?]+", text)
-    # Отбрасываем слишком короткие «предложения» (обрывки меню, футера)
     sentences = [s.strip() for s in sentences if len(s.strip()) > 15]
     if not sentences:
         return 0.0
@@ -130,7 +119,6 @@ def _facts_density(soup: BeautifulSoup) -> float:
 
 
 def extract_profile(url: str, html: str) -> CitationProfile:
-    """Собирает CitationProfile из HTML."""
     soup = BeautifulSoup(html, "lxml")
 
     h1_el = soup.find("h1")
@@ -174,6 +162,7 @@ def extract_profile(url: str, html: str) -> CitationProfile:
 
     return CitationProfile(
         url=url,
+        mode="article",
         direct_answer_present=direct_answer_present,
         direct_answer_length=direct_answer_length,
         h1=h1,
@@ -191,22 +180,181 @@ def extract_profile(url: str, html: str) -> CitationProfile:
     )
 
 
-def build_profile(url: str) -> CitationProfile:
-    """Главная точка входа: fetch + extract."""
+# ------------------------------------------------------------
+# ЛЕНДИНГ: эвристики
+# ------------------------------------------------------------
+CTA_RE = re.compile(
+    r"(купить|заказать|попробовать|начать|оставить заявку|получить|"
+    r"записаться|скачать|подписаться|узнать|рассчитать|забронировать)",
+    re.IGNORECASE,
+)
+
+BENEFIT_RE = re.compile(
+    r"(\d+\s*(%|₽|руб|дней|день|часов|час|минут|лет|год|мес|изданий|книг|авторов)|"
+    r"бесплатно|скидк|выгод|экономи|быстрее|дешевле|гарант|"
+    r"трилоги|серии|коллекци|автор)",
+    re.IGNORECASE,
+)
+
+SOCIAL_PROOF_RE = re.compile(
+    r"(отзыв|кейс|клиент|нам доверяют|рекомендуют|логотип|партнёр|партнер|"
+    r"в цифрах|изданий|книг|читателей|покупателей|рейтинг|оценк)",
+    re.IGNORECASE,
+)
+
+
+def _find_cta(soup: BeautifulSoup) -> tuple[int, str]:
+    found = []
+    for el in soup.find_all(["a", "button"]):
+        txt = _text(el)
+        if txt and CTA_RE.search(txt):
+            found.append(txt)
+    return len(found), (found[0] if found else "")
+
+
+def _find_hero(soup: BeautifulSoup) -> tuple[bool, bool]:
+    h1_el = soup.find("h1")
+    if not h1_el:
+        return False, False
+    hero = h1_el.find_parent()
+    if not hero:
+        return False, False
+    hero_text = _text(hero)
+    has_benefit = bool(BENEFIT_RE.search(hero_text))
+    sub = h1_el.find_next(["p", "h2"])
+    has_sub = bool(sub and _text(sub))
+    return has_benefit, has_sub
+
+
+def _find_social_proof(soup: BeautifulSoup) -> int:
+    """
+    Считает соцдоказательства. Приоритет:
+    1. blockquote — каждый = 1 отзыв (самый точный счётчик).
+    2. Явный класс social-proof / testimonial / review — только верхний уровень.
+    3. Блоки по словам — только section/div верхнего уровня.
+    """
+    # 1. blockquote — самый точный счётчик отзывов
+    bqs = soup.find_all("blockquote")
+    if bqs:
+        return len(bqs)
+
+    # 2. Явный класс (только верхний уровень, без вложенных)
+    class_pattern = re.compile(r"social[-_]?proof|testimonial|review", re.I)
+    class_els = soup.find_all(class_=class_pattern)
+    if class_els:
+        top_level = [
+            el for el in class_els
+            if not el.find_parent(class_=class_pattern)
+        ]
+        if top_level:
+            return len(top_level)
+
+    # 3. Блоки по словам (только section/div верхнего уровня)
+    count = 0
+    for tag in soup.find_all(["section", "div"]):
+        txt = _text(tag)
+        if txt and SOCIAL_PROOF_RE.search(txt) and len(txt) < 2000:
+            if not tag.find_parent(["section", "div"]):
+                count += 1
+    return count
+
+
+def _find_video(soup: BeautifulSoup) -> bool:
+    if soup.find("video"):
+        return True
+    for iframe in soup.find_all("iframe"):
+        src = (iframe.get("src") or "").lower()
+        if any(x in src for x in ("youtube", "youtu.be", "vk.com/video", "vimeo", "rutube")):
+            return True
+    return False
+
+
+def _find_images(soup: BeautifulSoup) -> tuple[int, int]:
+    imgs = soup.find_all("img")
+    total = len(imgs)
+    with_alt = sum(1 for i in imgs if (i.get("alt") or "").strip())
+    return total, with_alt
+
+
+def _find_meta(soup: BeautifulSoup) -> tuple[str, str]:
+    title = ""
+    if soup.title and soup.title.string:
+        title = soup.title.string.strip()
+    desc = ""
+    m = soup.find("meta", attrs={"name": "description"})
+    if m and m.get("content"):
+        desc = m["content"].strip()
+    return title, desc
+
+
+def _count_blocks(soup: BeautifulSoup) -> int:
+    count = 0
+    for tag in soup.find_all(["section", "header", "footer"]):
+        if len(_text(tag)) > 100:
+            count += 1
+    return count
+
+
+def extract_landing_profile(url: str, html: str) -> CitationProfile:
+    soup = BeautifulSoup(html, "lxml")
+
+    h1 = _text(soup.find("h1"))
+    cta_count, cta_text = _find_cta(soup)
+    hero_benefit, hero_sub = _find_hero(soup)
+    social = _find_social_proof(soup)
+    video = _find_video(soup)
+    imgs_total, imgs_alt = _find_images(soup)
+    meta_title, meta_desc = _find_meta(soup)
+    blocks = _count_blocks(soup)
+
+    h2s = soup.find_all("h2")
+    h3s = soup.find_all("h3")
+    faq_present, faq_count = _find_faq(soup)
+
+    return CitationProfile(
+        url=url,
+        mode="landing",
+        h1=h1,
+        h2_count=len(h2s),
+        h3_count=len(h3s),
+        faq_present=faq_present,
+        faq_count=faq_count,
+        facts_density=_facts_density(soup),
+        landing_cta_count=cta_count,
+        landing_cta_text=cta_text,
+        landing_hero_has_benefit=hero_benefit,
+        landing_hero_has_subheadline=hero_sub,
+        landing_social_proof_count=social,
+        landing_video_present=video,
+        landing_images_count=imgs_total,
+        landing_images_with_alt=imgs_alt,
+        landing_blocks_count=blocks,
+        landing_meta_title=meta_title,
+        landing_meta_description=meta_desc,
+        landing_meta_desc_length=len(meta_desc),
+    )
+
+
+def build_profile(url: str, mode: str = "article") -> CitationProfile:
     html = fetch_html(url)
     if not html:
-        return CitationProfile(url=url, error="fetch_failed")
+        return CitationProfile(url=url, mode=mode, error="fetch_failed")
     try:
+        if mode == "landing":
+            soup = BeautifulSoup(html, "lxml")
+            if not soup.find("h1"):
+                return CitationProfile(url=url, mode=mode, error="js_render_required")
+            return extract_landing_profile(url, html)
         return extract_profile(url, html)
     except Exception as e:
-        return CitationProfile(url=url, error=f"parse_failed: {e}")
+        return CitationProfile(url=url, mode=mode, error=f"parse_failed: {e}")
 
 
 if __name__ == "__main__":
     import sys
-    import json
     if len(sys.argv) < 2:
-        print("Использование: python -m parsers.html_parser <URL>")
+        print("Использование: python -m parsers.html_parser <URL> [article|landing]")
         sys.exit(1)
-    profile = build_profile(sys.argv[1])
+    mode = sys.argv[2] if len(sys.argv) > 2 else "article"
+    profile = build_profile(sys.argv[1], mode=mode)
     print(json.dumps(profile.to_dict(), ensure_ascii=False, indent=2))
