@@ -85,3 +85,19 @@
 - `parsers/pattern_tilda_landing.json` — эталон (не создан).
 - `tests/test_landing.py` — smoke-тесты (не созданы).
 - `ui/dashboard.py` — проверить в UI (не запускался после правок).
+
+## Playwright (готов, 06.12.2026)
+
+- `fetch_html_playwright()` — работает.
+- Спарсились: Велсора (Next.js), ТК-Строй (Tilda), Tilda.cc (Tilda).
+- Не спарсились: Литрес, Студия-М (`js_render_required` — `<h1>` внутри `<template>` или антибот).
+- Fallback в `build_profile`: если httpx не смог → Playwright.
+
+## Разрывы с конкурентами (все ложные)
+
+- Лабиринт: 2 (meta 154 vs 306, alt 6 vs 174).
+- Читай-город: 5 (cta, social, meta, blocks, alt).
+- Велсора: 1 (alt 6 vs 13).
+- ТК-Строй: 1 (meta 154 vs 239).
+
+**Вывод:** все разрывы — ложные (магазин/конструктор vs автор). Сайт `gabr_osha` в порядке.

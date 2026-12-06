@@ -18,10 +18,20 @@ HEADERS = {
 }
 
 TIMEOUT = 15.0
+PLAYWRIGHT_TIMEOUT = 60000  # ms (60 сек — Литрес тяжёлый)
+
+
+def _clean_html(html: str) -> str:
+    """Убирает BOM и мусор в начале HTML."""
+    return html.lstrip("\ufeff").strip()
+
+
+def _make_soup(html: str) -> BeautifulSoup:
+    """Толерантный парсер (html.parser), чистит BOM."""
+    return BeautifulSoup(_clean_html(html), "html.parser")
 
 
 def fetch_html(url: str) -> Optional[str]:
-    """Скачивает HTML страницы. Возвращает None при ошибке."""
     try:
         with httpx.Client(headers=HEADERS, timeout=TIMEOUT, follow_redirects=True) as client:
             resp = client.get(url)
@@ -29,6 +39,31 @@ def fetch_html(url: str) -> Optional[str]:
             return resp.text
     except Exception as e:
         print(f"[fetch_html] Ошибка {url}: {e}")
+        return None
+
+
+def fetch_html_playwright(url: str) -> Optional[str]:
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("[playwright] Не установлен. Установи: pip install playwright && playwright install chromium")
+        return None
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            context = browser.new_context(
+                user_agent=HEADERS["User-Agent"],
+                ignore_https_errors=True,
+            )
+            page = context.new_page()
+            page.goto(url, timeout=PLAYWRIGHT_TIMEOUT, wait_until="domcontentloaded")
+            page.wait_for_timeout(3000)
+            html = page.content()
+            browser.close()
+            return html
+    except Exception as e:
+        print(f"[playwright] Ошибка {url}: {e}")
         return None
 
 
@@ -119,7 +154,7 @@ def _facts_density(soup: BeautifulSoup) -> float:
 
 
 def extract_profile(url: str, html: str) -> CitationProfile:
-    soup = BeautifulSoup(html, "lxml")
+    soup = _make_soup(html)
 
     h1_el = soup.find("h1")
     h1 = _text(h1_el)
@@ -181,7 +216,7 @@ def extract_profile(url: str, html: str) -> CitationProfile:
 
 
 # ------------------------------------------------------------
-# ЛЕНДИНГ: эвристики
+# ЛЕНДИНГ
 # ------------------------------------------------------------
 CTA_RE = re.compile(
     r"(купить|заказать|попробовать|начать|оставить заявку|получить|"
@@ -227,18 +262,10 @@ def _find_hero(soup: BeautifulSoup) -> tuple[bool, bool]:
 
 
 def _find_social_proof(soup: BeautifulSoup) -> int:
-    """
-    Считает соцдоказательства. Приоритет:
-    1. blockquote — каждый = 1 отзыв (самый точный счётчик).
-    2. Явный класс social-proof / testimonial / review — только верхний уровень.
-    3. Блоки по словам — только section/div верхнего уровня.
-    """
-    # 1. blockquote — самый точный счётчик отзывов
     bqs = soup.find_all("blockquote")
     if bqs:
         return len(bqs)
 
-    # 2. Явный класс (только верхний уровень, без вложенных)
     class_pattern = re.compile(r"social[-_]?proof|testimonial|review", re.I)
     class_els = soup.find_all(class_=class_pattern)
     if class_els:
@@ -249,7 +276,6 @@ def _find_social_proof(soup: BeautifulSoup) -> int:
         if top_level:
             return len(top_level)
 
-    # 3. Блоки по словам (только section/div верхнего уровня)
     count = 0
     for tag in soup.find_all(["section", "div"]):
         txt = _text(tag)
@@ -296,7 +322,7 @@ def _count_blocks(soup: BeautifulSoup) -> int:
 
 
 def extract_landing_profile(url: str, html: str) -> CitationProfile:
-    soup = BeautifulSoup(html, "lxml")
+    soup = _make_soup(html)
 
     h1 = _text(soup.find("h1"))
     cta_count, cta_text = _find_cta(soup)
@@ -338,11 +364,21 @@ def extract_landing_profile(url: str, html: str) -> CitationProfile:
 def build_profile(url: str, mode: str = "article") -> CitationProfile:
     html = fetch_html(url)
     if not html:
-        return CitationProfile(url=url, mode=mode, error="fetch_failed")
+        if mode == "landing":
+            print(f"[build_profile] httpx не смог, пробуем Playwright: {url}")
+            html = fetch_html_playwright(url)
+        if not html:
+            return CitationProfile(url=url, mode=mode, error="fetch_failed")
     try:
         if mode == "landing":
-            soup = BeautifulSoup(html, "lxml")
+            soup = _make_soup(html)
             if not soup.find("h1"):
+                print(f"[build_profile] нет <h1> в httpx, пробуем Playwright: {url}")
+                html2 = fetch_html_playwright(url)
+                if html2:
+                    soup2 = _make_soup(html2)
+                    if soup2.find("h1"):
+                        return extract_landing_profile(url, html2)
                 return CitationProfile(url=url, mode=mode, error="js_render_required")
             return extract_landing_profile(url, html)
         return extract_profile(url, html)
