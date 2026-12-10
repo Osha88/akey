@@ -25,12 +25,12 @@ if "scenario" not in st.session_state:
 if st.session_state["scenario"] is None:
     st.subheader("Что сравниваем?")
 
-    col1, col2 = st.columns(2)
+    col1, col2, col3 = st.columns(3)
 
     with col1:
         with st.container(border=True):
             st.markdown("### 📰 Статья vs Статья")
-            st.caption("H1, H2, H3, FAQ, таблицы, Schema, facts_density")
+            st.caption("URL vs URL (статьи): H1, H2, H3, FAQ, таблицы, Schema")
             if st.button("Выбрать", key="pick_article", use_container_width=True):
                 st.session_state["scenario"] = "article_vs_article"
                 st.rerun()
@@ -38,13 +38,43 @@ if st.session_state["scenario"] is None:
     with col2:
         with st.container(border=True):
             st.markdown("### 🏠 Лендинг vs Лендинг")
-            st.caption("CTA, hero, соцдоказательства, видео, картинки, блоки, meta")
+            st.caption("URL vs URL (лендинги): CTA, hero, соцдоказательства, видео")
             if st.button("Выбрать", key="pick_landing", use_container_width=True):
                 st.session_state["scenario"] = "landing_vs_landing"
                 st.rerun()
 
+    with col3:
+        with st.container(border=True):
+            st.markdown("### 📝 Текст vs Конкурент")
+            st.caption("Черновик vs URL или текст vs текст")
+            if st.button("Выбрать", key="pick_text", use_container_width=True):
+                st.session_state["scenario"] = "text_vs_competitor"
+                st.rerun()
+
     st.divider()
-    st.caption("Сценарии «Статья vs Паттерн», «Лендинг vs Паттерн», «Текст vs Конкурент», «Файл vs Конкурент» — в разработке.")
+    col4, col5, col6 = st.columns(3)
+
+    with col4:
+        with st.container(border=True):
+            st.markdown("### 📎 Файл vs Конкурент")
+            st.caption("DOCX/PDF vs URL")
+            if st.button("Выбрать", key="pick_file", use_container_width=True):
+                st.session_state["scenario"] = "file_vs_competitor"
+                st.rerun()
+
+    with col5:
+        with st.container(border=True):
+            st.markdown("### 📰 Статья vs Паттерн")
+            st.caption("URL vs эталон (JSON): Коммерсант, CNews, РБК")
+            if st.button("Выбрать", key="pick_article_pattern", use_container_width=True):
+                st.session_state["scenario"] = "article_vs_pattern"
+                st.rerun()
+
+    with col6:
+        with st.container(border=True):
+            st.markdown("### 🏠 Лендинг vs Паттерн")
+            st.caption("⚠️ В разработке (нет эталона)")
+            st.button("Выбрать", key="pick_landing_pattern", disabled=True, use_container_width=True)
 
 # ------------------------------------------------------------
 # Работа в сценарии
@@ -63,4 +93,13 @@ else:
         render()
     elif scenario == "landing_vs_landing":
         from ui.scenarios.landing_vs_landing import render
+        render()
+    elif scenario == "text_vs_competitor":
+        from ui.scenarios.text_vs_competitor import render
+        render()
+    elif scenario == "file_vs_competitor":
+        from ui.scenarios.file_vs_competitor import render
+        render()
+    elif scenario == "article_vs_pattern":
+        from ui.scenarios.article_vs_pattern import render
         render()
