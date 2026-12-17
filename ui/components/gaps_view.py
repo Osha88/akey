@@ -1,7 +1,7 @@
 # ui/components/gaps_view.py
 # ============================================================
-# AKey — общий компонент: человеческие карточки + 3 экспорта
-# (JSON сырой, JSON человеческий, CSV)
+# AKey — общий компонент: карточки с градиентом + экспорт в expander
+# (JSON сырой, JSON человеческий, HTML-отчёт, CSV)
 # ============================================================
 
 import io
@@ -25,7 +25,6 @@ def _priority_badge(p: int) -> str:
 # Экспорты
 # ------------------------------------------------------------
 def _gaps_to_json(gaps: list, mode: str) -> str:
-    """Сырой JSON (только машинные поля)."""
     data = {
         "mode": mode,
         "total": len(gaps),
@@ -44,7 +43,6 @@ def _gaps_to_json(gaps: list, mode: str) -> str:
 
 
 def _gaps_to_human_json(gaps: list, mode: str) -> str:
-    """Человеческий JSON: + title, why, how, check."""
     data = {
         "mode": mode,
         "total": len(gaps),
@@ -65,8 +63,43 @@ def _gaps_to_human_json(gaps: list, mode: str) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2)
 
 
+def _gaps_to_html(gaps: list, mode: str) -> str:
+    rows = ""
+    for g in gaps:
+        human = FACTOR_HUMAN.get(g.factor, {})
+        title = human.get("title", g.factor)
+        why = human.get("why", g.advice)
+        how = "<br>".join(human.get("how", []))
+        rows += f"""
+        <tr>
+            <td>{g.priority}</td>
+            <td><b>{title}</b></td>
+            <td>{g.yours}</td>
+            <td>{g.theirs}</td>
+            <td>{why}<br><br><b>Что делать:</b><br>{how}</td>
+        </tr>
+        """
+    return f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Отчет AKey</title>
+<style>
+body {{ font-family: Arial, sans-serif; margin: 40px; background: #f9f9f9; }}
+h1 {{ color: #333; }}
+table {{ border-collapse: collapse; width: 100%; background: #fff; }}
+th, td {{ border: 1px solid #ddd; padding: 12px; text-align: left; }}
+th {{ background: #e94560; color: #fff; }}
+tr:nth-child(even) {{ background: #f2f2f2; }}
+</style></head>
+<body>
+<h1>Отчет AKey (режим: {mode})</h1>
+<p>Всего разрывов: {len(gaps)}</p>
+<table>
+<tr><th>Приоритет</th><th>Фактор</th><th>У тебя</th><th>У конкурента</th><th>Совет</th></tr>
+{rows}
+</table>
+</body></html>"""
+
+
 def _gaps_to_csv(gaps: list, mode: str) -> bytes:
-    """CSV с BOM — чтобы Excel открывал кириллицу без кракозябр."""
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=";")
     writer.writerow(["Приоритет", "Фактор", "У тебя", "У конкурента", "Совет"])
@@ -211,7 +244,7 @@ FACTOR_HUMAN = {
         "why": "У конкурента больше H2 — текст лучше структурирован, Алиса легче читает.",
         "how": [
             "Разбей текст на блоки с H2-подзаголовками (2–5 слов).",
-            "Пример: <h2>Как это работает</h2>",
+            "Пример: H2: Как это работает",
         ],
         "check": "python -m parsers.html_parser \"URL\" article → h2_count",
     },
@@ -220,7 +253,7 @@ FACTOR_HUMAN = {
         "why": "H3 дробят блоки на подразделы — Алиса лучше понимает структуру.",
         "how": [
             "Разбей блоки на подразделы H3 (2–5 слов).",
-            "Пример: <h3>Шаг 1. Выберите книгу</h3>",
+            "Пример: H3: Шаг 1. Выберите книгу",
         ],
         "check": "python -m parsers.html_parser \"URL\" article → h3_count",
     },
@@ -229,7 +262,7 @@ FACTOR_HUMAN = {
         "why": "Алиса любит вопросы («Что такое…», «Как…») — выше шанс цитирования.",
         "how": [
             "Переформулируй часть H2/H3 в вопросы.",
-            "Пример: <h2>Что такое нейросеть?</h2>",
+            "Пример: H2: Что такое нейросеть?",
         ],
         "check": "python -m parsers.html_parser \"URL\" article → question_headings",
     },
@@ -255,43 +288,50 @@ FACTOR_HUMAN = {
 
 
 def render_gaps(gaps: list, mode: str = "article") -> None:
-    """Человеческие карточки + 3 экспорта (JSON сырой, JSON человеческий, CSV)."""
+    """Карточки с градиентом + экспорт в expander (JSON, HTML, CSV)."""
     if not gaps:
         st.success("Разрывов нет — профили совпали.")
         return
 
     st.subheader(f"📋 Задачи (режим: {mode}, всего: {len(gaps)})")
 
-    # ----- Экспорты (3 кнопки) -----
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.download_button(
-            "⬇️ JSON (сырой)",
-            data=_gaps_to_json(gaps, mode).encode("utf-8"),
-            file_name=f"gaps_{mode}.json",
-            mime="application/json",
-            use_container_width=True,
-        )
-    with col2:
-        st.download_button(
-            "⬇️ JSON (человеческий)",
-            data=_gaps_to_human_json(gaps, mode).encode("utf-8"),
-            file_name=f"gaps_{mode}_human.json",
-            mime="application/json",
-            use_container_width=True,
-        )
-    with col3:
-        st.download_button(
-            "⬇️ CSV (для Excel)",
-            data=_gaps_to_csv(gaps, mode),
-            file_name=f"gaps_{mode}.csv",
-            mime="text/csv",
-            use_container_width=True,
-        )
+    # ----- Экспорты в expander -----
+    with st.expander("⬇️ Скачать отчёт", expanded=False):
+        col1, col2 = st.columns(2)
+        with col1:
+            st.download_button(
+                "JSON (сырой)",
+                data=_gaps_to_json(gaps, mode).encode("utf-8"),
+                file_name=f"gaps_{mode}.json",
+                mime="application/json",
+                use_container_width=True,
+            )
+            st.download_button(
+                "JSON (человеческий)",
+                data=_gaps_to_human_json(gaps, mode).encode("utf-8"),
+                file_name=f"gaps_{mode}_human.json",
+                mime="application/json",
+                use_container_width=True,
+            )
+        with col2:
+            st.download_button(
+                "HTML-отчёт (для клиента)",
+                data=_gaps_to_html(gaps, mode).encode("utf-8"),
+                file_name=f"otchet_{mode}.html",
+                mime="text/html",
+                use_container_width=True,
+            )
+            st.download_button(
+                "CSV (для Excel)",
+                data=_gaps_to_csv(gaps, mode),
+                file_name=f"gaps_{mode}.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
 
     st.divider()
 
-    # ----- Человеческие карточки -----
+    # ----- Карточки с градиентом (чёрный → серый) -----
     for g in gaps:
         human = FACTOR_HUMAN.get(g.factor, {})
         title = human.get("title", g.factor)
@@ -299,24 +339,31 @@ def render_gaps(gaps: list, mode: str = "article") -> None:
         how = human.get("how", [])
         check = human.get("check", "")
 
-        with st.container(border=True):
-            st.markdown(
-                f"{_priority_badge(g.priority)} &nbsp; **{title}**",
-                unsafe_allow_html=True,
-            )
-            col1, col2 = st.columns(2)
-            with col1:
-                st.metric("У тебя", g.yours)
-            with col2:
-                st.metric("У конкурента", g.theirs)
-
-            st.markdown(f"**Почему:** {why}")
-
-            if how:
-                st.markdown("**Что делать:**")
-                for step in how:
-                    st.markdown(f"- {step}")
-
-            if check:
-                st.markdown("**Как проверить:**")
-                st.code(check, language="powershell")
+        # HTML-карточка с градиентом
+        card_html = f"""
+        <div style="
+            background: linear-gradient(135deg, #1c1c28 0%, #2a2a3a 100%);
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 16px;
+            border: 1px solid #333;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        ">
+            <div style="margin-bottom: 10px;">
+                {_priority_badge(g.priority)} &nbsp; <b style="color:#fff;">{title}</b>
+            </div>
+            <div style="display: flex; gap: 24px; margin-bottom: 12px;">
+                <div><span style="color:#9a9aae;">У тебя:</span> <b style="color:#fff;">{g.yours}</b></div>
+                <div><span style="color:#9a9aae;">У конкурента:</span> <b style="color:#fff;">{g.theirs}</b></div>
+            </div>
+            <div style="color:#ccc; margin-bottom: 8px;"><b>Почему:</b> {why}</div>
+            <div style="color:#ccc;">
+                <b>Что делать:</b>
+                <ul style="margin: 6px 0 0 18px;">
+                    {''.join(f'<li>{step}</li>' for step in how)}
+                </ul>
+            </div>
+            {f'<div style="color:#9a9aae; margin-top:8px;"><b>Как проверить:</b> <code>{check}</code></div>' if check else ''}
+        </div>
+        """
+        st.markdown(card_html, unsafe_allow_html=True)

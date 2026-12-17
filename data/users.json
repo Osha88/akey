@@ -1,0 +1,16 @@
+{
+  "olll058@yandex.ru": {
+    "email": "olll058@yandex.ru",
+    "password": "#Sofa12349",
+    "confirmed": true,
+    "registered_at": "2026-12-17T11:59:21.211453",
+    "role": "admin"
+  },
+  "astralin@internet.ru": {
+    "email": "astralin@internet.ru",
+    "password": "#Sofa12349",
+    "confirmed": true,
+    "registered_at": "2026-12-17T12:24:56.889075",
+    "role": "user"
+  }
+}
